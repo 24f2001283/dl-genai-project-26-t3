@@ -31,7 +31,9 @@ Each decision records what I chose, why, the evidence, and whether I would choos
   pushes for good overlap — similar to how the competition score is built (70% Dice, 30% empty pairs).
 - **Alternatives:** BCE only, Dice only, focal loss, class-weighted BCE.
 - **Evidence:** not yet tested against alternatives — planned for Milestone 3.
-- **Again?** Probably, but it is not yet backed by an experiment.
+  **Update 2026-11-02 (EXP-009):** tested at 10 epochs — BCE 0.625, Dice 0.670, BCE + Dice **0.692** holdout strict.
+  BCE alone gives defect_b foreground Dice 0; Dice alone leaves specks on empty pairs.
+- **Again?** Yes, now backed by EXP-009.
 
 ## DEC-005 — Choose models and settings with the strict holdout score (2026-10-24)
 - **Why:** my local score said 0.596 but the leaderboard gave 0.434. Re-scoring the same predictions so that any

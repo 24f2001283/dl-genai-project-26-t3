@@ -166,6 +166,63 @@ Two validation scores appear below:
   loose defect_c setting (τ 0.3, no gate) was tuned closely to the holdout and transferred less well; averaging two
   models gave settings that generalise a little better (leaderboard / strict: 0.932 vs 0.925).
 
+## EXP-008 — Ablation: the same ResNet-34 U-Net with random encoder weights (2026-11-02)
+- **Milestone:** 3 · Kaggle notebook `unet-r34-random-init-training & loss-study` version 1 (3,710 s, T4) ·
+  W&B `M3-unet-r34-cls-random-init-30ep-1102-2211` (+ artifact `unet-r34-cls-random-init`)
+- **Why:** EXP-003 vs EXP-005 could not tell me how much ImageNet pretraining helps, because the architecture,
+  epochs and augmentation all differed. Here the only change from EXP-005 is `encoder_weights=None`.
+- **Training:** best epoch 27 (gated strict@0.5 0.631; pretrained: 0.683). The curve was noisy early (0.35–0.49 for
+  epochs 2–7) and only flattened when the cosine schedule brought the learning rate near zero.
+
+| holdout strict | random weights | ImageNet weights (EXP-005) | gain from pretraining |
+|---|---|---|---|
+| τ 0.7, no filter, no gate | 0.6162 | 0.6748 | +0.059 |
+| tuned τ + min area | 0.6562 | 0.7001 | +0.044 |
+| tuned τ + min area + gate | 0.6687 | 0.7077 | +0.039 |
+
+  Foreground Dice / empty accuracy: a 0.333 / 0.945 · b 0.335 / 0.979 · c 0.594 / 0.829 · d 0.671 / 0.886
+  (pretrained: a 0.396 / 0.955 · b 0.376 / 0.983 · c 0.630 / 0.892 · d 0.715 / 0.947).
+- **Reading:** pretraining helps every class, by about +0.04 overall after tuning. Pretrained edge and texture
+  filters transfer to grey steel images even though ImageNet is colour photos. It also helps empty pairs (defect_d
+  0.886 → 0.947), so the pretrained model produces fewer false specks, not only better outlines.
+  Putting this next to earlier runs: the randomly initialised ResNet-34 with the full EXP-005 recipe (0.669) beats
+  the *pretrained* ResNet-34 with the short EXP-001 recipe (0.570). In this project the training recipe was worth more
+  than the pretrained weights. That second comparison is bundled, not clean.
+- **Limit:** one seed; the random-weight model might gain more from extra epochs than the pretrained one did.
+
+## EXP-009 — Loss study: BCE vs Dice vs BCE + Dice (2026-11-02)
+- **Milestone:** 3 · same Kaggle notebook, version 2 (3,632 s) · W&B `M3-loss-bce-10ep-1102-2212`,
+  `M3-loss-dice-10ep-1102-2232`, `M3-loss-bce-dice-10ep-1102-2252`
+- **Why:** DEC-004 (0.5·BCE + 0.5·Dice) had no evidence behind it. Everything is fixed (pretrained ResNet-34 +
+  classification head, augmentation, 1-epoch warm-up + cosine, same starting weights and data order); only the
+  segmentation loss changes. To fit three runs in my GPU budget each run has 10 epochs instead of 30.
+
+| holdout strict (10 epochs) | BCE | Dice | BCE + Dice |
+|---|---|---|---|
+| τ 0.7, no filter, no gate | 0.5529 | 0.5217 | **0.6410** |
+| tuned τ + min area | 0.6237 | 0.5840 | **0.6750** |
+| tuned τ + min area + gate | 0.6248 | 0.6704 | **0.6922** |
+
+| foreground Dice / empty acc. | defect_a | defect_b | defect_c | defect_d |
+|---|---|---|---|---|
+| BCE | 0.082 / 0.996 | **0.000** / 1.000 | 0.545 / 0.918 | 0.641 / 0.968 |
+| Dice | 0.301 / 0.966 | 0.261 / 0.985 | 0.602 / 0.810 | 0.658 / 0.955 |
+| BCE + Dice | 0.372 / 0.953 | 0.307 / 0.990 | 0.613 / 0.860 | 0.689 / 0.970 |
+
+- **Reading:**
+  - **BCE alone** almost never predicts the rare classes: defect_b foreground Dice is 0 and defect_a 0.08. Defect
+    pixels are a tiny share of all pixels, so BCE gets a low loss by predicting background everywhere. That gives
+    near-perfect empty accuracy but no real overlap.
+  - **Dice alone** finds the rare classes but leaves specks on empty pairs, because my Dice term is computed only on
+    pairs that contain a defect and gives no signal on empty ones. Without the gate it is the worst (0.584); the
+    presence gate adds +0.086 here, against +0.011 for BCE + Dice. So how useful the gate is depends on the loss.
+  - **BCE + Dice** is best on every class: BCE keeps empty pairs empty and Dice keeps the rare classes alive.
+    This supports DEC-004 with evidence.
+  - At 10 epochs BCE + Dice reaches 0.692; the 30-epoch run (EXP-005) reached 0.708, so the extra 20 epochs were
+    worth about +0.016.
+- **Limit:** 10 epochs and one seed. BCE was still improving at epoch 10 (gated 0.594), so a longer run could narrow
+  the gap, but its defect_b score of 0 is a structural problem, not slow training.
+
 ---
 
 ## Submissions
