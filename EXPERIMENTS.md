@@ -223,6 +223,44 @@ Two validation scores appear below:
 - **Limit:** 10 epochs and one seed. BCE was still improving at epoch 10 (gated 0.594), so a longer run could narrow
   the gap, but its defect_b score of 0 is a structural problem, not slow training.
 
+## EXP-010 — Milestone 3 Q8/Q9: scratch vs ResNet-34 vs EfficientNet-B0, 5 epochs, and a loss collapse (2026-11-03)
+- **Milestone:** 3 (form Q8/Q9) · Kaggle notebook `milestone-3-questions` v1 (2,347 s) and v2 (2,430 s) ·
+  W&B runs `M3-q8-<model>-5ep…` (v2 names end in `-dice-batch`) and `M3-questions-answers…`
+- **Setup (as the form specifies):** AdamW lr 3e-4, weight decay 1e-2, batch 16, 5 epochs, no augmentation,
+  CompoundLoss(α 0.5, β 0.5, smooth 1.0), 1-channel input, same split; scored at τ 0.5 with no post-processing.
+  Models: my scratch U-Net (Model 1 architecture, 7.76 M), smp U-Net ResNet-34 ImageNet (24.43 M), smp U-Net
+  EfficientNet-B0 ImageNet (6.25 M). Same metrics for all three, including image-level presence F1/accuracy.
+- **Run 1 — Dice computed per image–class pair:** both pretrained models **collapsed** at epoch 3. Training loss
+  fell from 0.48 to 0.14, foreground Dice went to ~0 and the official score to 0.300, which is exactly the score of
+  an all-empty submission. Epoch 5 official: scratch 0.565 · ResNet-34 0.300 · EfficientNet-B0 0.374.
+  The collapsed ResNet-34 had the *lowest* validation loss (0.156 vs 0.479), so the loss hid the failure.
+- **Hypothesis:** with smoothing, an empty prediction on an empty pair gets a perfect Dice of 1, and 84% of pairs
+  are empty, so "predict nothing" is a cheap minimum of this loss. The pretrained models learn fast enough to reach
+  it within 3 epochs.
+- **Run 2 — one change, Dice computed once over the whole batch:** no collapse.
+
+| epoch 5 (τ 0.5) | scratch U-Net | ResNet-34 | EfficientNet-B0 |
+|---|---|---|---|
+| train / val loss | 0.326 / 0.316 | 0.251 / 0.272 | 0.172 / 0.163 |
+| gap (val − train) | −0.011 | +0.021 | −0.009 |
+| foreground Dice | 0.275 | 0.343 | **0.439** |
+| official score | 0.480 | 0.534 | **0.604** |
+| presence macro F1 / accuracy | 0.285 / 0.832 | 0.351 / 0.892 | **0.401 / 0.918** |
+| epoch-1 foreground Dice | 0.070 | 0.221 | 0.384 |
+| peak GPU memory | 2.62 GB | **1.88 GB** | 2.66 GB |
+
+- **Reading:**
+  - Pretraining wins at epoch 5 (+0.054 official for ResNet-34 over scratch) and learns much faster: epoch-1
+    foreground Dice 0.221 vs 0.070.
+  - ResNet-34's generalisation gap is not tighter: its validation loss is slightly above its training loss, while
+    the scratch model's is below. At 5 epochs neither model overfits much.
+  - EfficientNet-B0 has 3.9× fewer parameters but the best score. It used *more* peak GPU memory than ResNet-34
+    (2.66 vs 1.88 GB): depthwise-separable blocks save weights, but their expanded intermediate activations at
+    128×800 cost memory. Fewer parameters does not mean less VRAM.
+  - Run 1 supports DEC-004's design: in my own training loss the Dice term only counts pairs that contain a defect,
+    so this all-empty shortcut cannot happen.
+- **Form answers** come from run 2, because batch-wide Dice is the usual formulation of this loss.
+
 ---
 
 ## Submissions
