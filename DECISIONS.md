@@ -31,7 +31,9 @@ Each decision records what I chose, why, the evidence, and whether I would choos
   pushes for good overlap — similar to how the competition score is built (70% Dice, 30% empty pairs).
 - **Alternatives:** BCE only, Dice only, focal loss, class-weighted BCE.
 - **Evidence:** not yet tested against alternatives — planned for Milestone 3.
-- **Again?** Probably, but it is not yet backed by an experiment.
+  **Update 2026-11-02 (EXP-009):** tested at 10 epochs — BCE 0.625, Dice 0.670, BCE + Dice **0.692** holdout strict.
+  BCE alone gives defect_b foreground Dice 0; Dice alone leaves specks on empty pairs.
+- **Again?** Yes, now backed by EXP-009.
 
 ## DEC-005 — Choose models and settings with the strict holdout score (2026-10-24)
 - **Why:** my local score said 0.596 but the leaderboard gave 0.434. Re-scoring the same predictions so that any
@@ -55,3 +57,64 @@ Each decision records what I chose, why, the evidence, and whether I would choos
   changing what a defect looks like. 90° rotations would turn a 128×800 strip into 800×128.
 - **Evidence:** the scratch model (with flips) scored best so far, but flips were not tested in isolation.
 - **Again?** Yes; brightness/contrast changes are a candidate to test next.
+
+## DEC-008 — Image-level classification head + presence gate (2026-10-26)
+- **Why:** after per-class filtering, stray specks on empty pairs were still my biggest loss: only 32% of defect_c's
+  empty pairs stayed empty (EXP-002). Whether a defect type is present is an image-level question, so I added a small
+  head on the encoder that answers it, and at inference a mask is kept only if that probability passes a per-class
+  threshold.
+- **Alternatives:** a larger minimum area (also deletes real small defects); a separate classifier model (more
+  training time and another model to maintain).
+- **Evidence:** gate on vs off with the same model: holdout strict 0.7001 → 0.7077 (+0.008). The tuned gate
+  thresholds are low (0.2, and 0.0 = off for defect_d), so the gate removes only the clearest false alarms.
+- **Again?** Yes, it is cheap. But most of the gain in empty accuracy came from the new training recipe, not from the
+  gate itself (EXP-005).
+
+## DEC-009 — 30 epochs, AdamW lr 5e-4, 1-epoch warm-up + cosine decay (2026-10-26)
+- **Why:** the scratch model was still improving at its last epoch (15) and EXP-001's validation loss jumped at
+  epochs 5–6 with a constant lr of 1e-3. A lower peak lr that decays to zero should let training settle instead of
+  bouncing; the short warm-up protects the pretrained weights from large first updates.
+- **Evidence:** EXP-005's best epoch was 27 and the score was flat afterwards, so 30 epochs is about right for this
+  recipe. Not tested in isolation (bundled with DEC-008/010).
+- **Again?** Yes.
+
+## DEC-010 — Add brightness/contrast jitter to the flips (2026-10-26)
+- **Why:** DEC-007 left this as the next candidate. Milestone 1 Q6 showed that defect_d barely differs in brightness
+  from its background (Cohen's d ≈ 0.05), so defects are recognised by shape and texture, not absolute brightness.
+  Changing brightness/contrast slightly (×0.85–1.15, ±0.05) therefore keeps every label correct while making the
+  model less sensitive to lighting differences between strips.
+- **Evidence:** not tested in isolation (bundled in EXP-005).
+- **Again?** Yes; a clean test would need one run without it.
+
+## DEC-011 — Pick the checkpoint by the strict score, not by validation loss (2026-10-26)
+- **Why:** validation loss is an average over pixels, so a few stray pixels on an empty pair barely change it, while
+  the leaderboard counts that whole pair as wrong (DEC-005). I now score the holdout after every epoch with the
+  strict score (τ 0.5, gate 0.5) and keep the best epoch.
+- **Cost:** the holdout is now used three times (choosing the epoch, tuning post-processing, comparing models), so my
+  tuned holdout scores are somewhat optimistic. The leaderboard is my independent check.
+- **Again?** Yes, but I want a split-half check (tune on one half of the holdout, score the other half).
+
+## DEC-012 — Cache the training images and masks in RAM (2026-10-26)
+- **Why:** 30 epochs would have been slow while reading and RLE-decoding every image from disk each epoch. Decoding
+  once (~1.2 GB images + ~4.7 GB masks) brought an epoch to about 120 s on a T4.
+- **Effect on results:** none intended — the same images and masks reach the model; it only changes speed.
+- **Again?** Yes, the data fits in Kaggle's RAM.
+
+## DEC-013 — Horizontal-flip test-time augmentation (2026-10-26)
+- **Why:** the model was trained with flips, so a flipped strip is an equally valid view. Averaging the prediction on
+  the image and on its mirror (flipped back) should smooth out errors that depend on position.
+- **Evidence:** holdout strict@0.5 with gate 0.5: 0.683 → 0.689 (+0.006), same model.
+- **Cost:** inference takes twice as long (still well within Kaggle limits).
+- **Again?** Yes. A vertical-flip view is untested.
+
+## DEC-014 — Model 3: same recipe, only the encoder changes to EfficientNet-B3 (2026-10-29)
+- **Why:** EXP-005 stopped improving at epoch 27, so more epochs will not help, and the two rarest classes are still
+  weakest (foreground Dice a 0.40, b 0.38). A stronger pretrained encoder may extract better features for small
+  defects. Keeping everything else identical means any difference can be credited to the encoder. A different
+  encoder family should also make different mistakes, which is what averaging two models needs.
+- **Plan:** compare ResNet-34, EfficientNet-B3 and their 50/50 probability average on the holdout with the strict
+  score; submit only if the average beats 0.7077. Weights are fixed at 0.5 so that I do not tune yet another value on
+  the holdout.
+- **Evidence:** EXP-006/007 — EfficientNet-B3 alone 0.7393 vs ResNet-34 0.7077 (+0.032); the average 0.7409
+  (+0.0016 over B3 alone).
+

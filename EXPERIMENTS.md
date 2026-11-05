@@ -79,6 +79,188 @@ Two validation scores appear below:
   (Epoch 1's train loss is high because it averages over the whole first epoch while the model was still learning.)
   These BCE-only losses are not comparable with the BCE + Dice losses of EXP-001/003.
 
+## EXP-005 — Model 2: pretrained U-Net ResNet-34 with a classification head, 30 epochs (2026-10-26)
+- **Milestone:** 3 · Kaggle notebook `milestone-3-training` v362539080 · W&B group `milestone-3`, run
+  `M3-unet-r34-cls-30ep` (+ model artifact `unet-r34-cls`) · submission from the official notebook v10
+- **Why:** after EXP-002/003 two problems were left. (1) Stray pixels on empty pairs: even after the area filter only
+  32% of defect_c's empty pairs stayed empty. (2) Under-training: the scratch model was still improving at epoch 15,
+  and EXP-001's validation loss bounced at epochs 5–6 with a constant lr of 1e-3.
+- **What I changed (compared with EXP-001):**
+  - an image-level classification head on the encoder (4 outputs, "is this defect type present?", dropout 0.2),
+    trained together with the masks; at inference its probability can switch a whole mask off (the "gate");
+  - 30 epochs, AdamW lr 5e-4, 1 epoch of linear warm-up then cosine decay;
+  - augmentation: horizontal flip, vertical flip, brightness/contrast jitter (each p = 0.5);
+  - loss = segmentation (0.5·BCE + 0.5·soft Dice) + 0.5 · BCE on the presence labels;
+  - checkpoint = best epoch by the strict score at τ 0.5 with gate 0.5 (instead of lowest validation loss);
+  - images and masks cached in RAM (~120 s per epoch on a T4, 3,736 s in total); mixed precision.
+- **Result:** best epoch 27 (gated strict@0.5 = 0.683); the score was flat after that, so more epochs alone would not
+  help. Horizontal-flip TTA at the same setting: 0.683 → 0.689.
+
+| holdout strict | score |
+|---|---|
+| τ 0.7, no filter, no gate | 0.6748 |
+| per-class τ + minimum area (no gate) | 0.7001 |
+| per-class τ + minimum area + gate | **0.7077** |
+
+  Chosen per class (τ / min area / gate): a 0.5 / 100 / 0.2 · b 0.4 / 100 / 0.2 · c 0.4 / 150 / 0.2 · d 0.3 / 500 / 0.0.
+  Foreground Dice / empty accuracy: a 0.396 / 0.955 · b 0.376 / 0.983 · c 0.630 / 0.892 · d 0.715 / 0.947.
+  defect_c's empty accuracy went from 0.32 (EXP-002) to 0.89.
+- **Kaggle (SUB-004):** **0.65208**, above the 0.65 cutoff but only by 0.002. My range before submitting was
+  0.65–0.69. Leaderboard / strict = 0.921, the lowest ratio so far.
+- **Honest reading:** most of the jump from 0.570 to 0.70 comes from the training recipe as a whole (more epochs with
+  a schedule, brightness jitter, the classification head trained alongside), and I changed these together, so I
+  cannot say which one helped most. Only two parts were measured on their own: the gate adds +0.008 and flip TTA
+  +0.006. My idea that the gate would remove most specks is therefore only weakly supported; most of the
+  improvement in empty accuracy was already there without it. To separate pretraining from the rest I still need the
+  same recipe with random encoder weights.
+
+## EXP-006 — Model 3: same recipe, EfficientNet-B3 encoder (2026-10-29)
+- **Milestone:** 3 · Kaggle notebook `milestone-3-training` (version run on 29 Oct, 5,550 s, T4) ·
+  W&B `M3-unet-effb3-cls-30ep-1029-2330` (+ model artifact `unet-effb3-cls`)
+- **Why:** see DEC-014. EXP-005 had stopped improving and the rare classes were weakest, so I changed only the
+  encoder and kept everything else identical, so that the difference can be credited to the encoder.
+- **Setup:** exactly EXP-005 except `encoder_name="efficientnet-b3"` (13.16 M parameters). Same split, seed,
+  augmentation, loss, schedule, checkpoint rule and post-processing grid. ~178 s per epoch (ResNet-34: ~120 s).
+- **Training:** gated strict@0.5 rose from 0.517 (epoch 1) to 0.700 (epoch 14) and 0.719 at the best epoch, 25;
+  epochs 22–30 stayed between 0.716 and 0.719 while training loss kept falling (0.139 → 0.123), so it had converged
+  and the checkpoint rule kept the best epoch. Flip TTA: 0.7194 → 0.7230.
+
+| holdout strict | ResNet-34 (EXP-005) | EfficientNet-B3 | change |
+|---|---|---|---|
+| τ 0.7, no filter, no gate | 0.6748 | 0.7146 | +0.040 |
+| tuned τ + min area | 0.7001 | 0.7337 | +0.034 |
+| tuned τ + min area + gate | 0.7077 | **0.7393** | +0.032 |
+
+  Foreground Dice / empty accuracy: a 0.424 / 0.965 · b 0.373 / 0.992 · c 0.688 / 0.792 · d 0.768 / 0.965.
+  Chosen (τ / min area / gate): a 0.4 / 50 / 0.2 · b 0.3 / 25 / 0.3 · c 0.3 / 150 / 0.0 · d 0.3 / 800 / 0.0.
+- **Reading:** this is a clean comparison (one change), and the encoder is worth about +0.03 to +0.04 on the strict
+  score at every post-processing stage, with fewer parameters. The gain is in foreground Dice for a, c and d
+  (c 0.630 → 0.688, d 0.715 → 0.768); defect_b did not improve (0.376 → 0.373), so my hypothesis that a stronger
+  encoder helps the smallest class is **not supported**. For defect_c the tuning chose no gate and a low threshold:
+  more of the real defect is found, but empty accuracy drops to 0.79 (ResNet-34: 0.89).
+- **Limit:** one seed; the tuned numbers are measured on the same holdout they were tuned on (see DEC-011).
+
+## EXP-007 — Ensemble: average of ResNet-34 and EfficientNet-B3 probabilities (2026-10-29)
+- **Milestone:** 3 (ensembling is also part of Milestone 5) · same notebook run · W&B `M3-ensemble-r34-effb3-1030-0101`
+  (+ artifact `ensemble-r34-effb3-params`)
+- **Setup:** both models with flip TTA; mask probabilities and presence probabilities averaged 50/50 (weights fixed,
+  not tuned); then the same per-class τ / min area / gate tuning.
+
+| holdout strict | ResNet-34 | EfficientNet-B3 | ensemble |
+|---|---|---|---|
+| τ 0.7, no filter, no gate | 0.6748 | **0.7146** | 0.7079 |
+| tuned τ + min area | 0.7001 | 0.7337 | **0.7341** |
+| tuned τ + min area + gate | 0.7077 | 0.7393 | **0.7409** |
+
+  Ensemble foreground Dice / empty accuracy: a 0.423 / 0.969 · b 0.391 / 0.987 · c 0.676 / 0.901 · d 0.769 / 0.956.
+  Chosen (τ / min area / gate): a 0.4 / 50 / 0.3 · b 0.4 / 200 / 0.2 · c 0.4 / 50 / 0.2 · d 0.4 / 300 / 0.0.
+- **Reading:** after tuning, the ensemble is only +0.0016 above EfficientNet-B3 alone, which is probably within
+  noise; before tuning it is even below it. Averaging with the weaker model mostly changed *where* the errors are:
+  defect_c keeps more empty pairs empty (0.79 → 0.90) but finds slightly less of the real defect (0.688 → 0.676).
+  The ensemble also doubles inference time. So the ensemble helped far less than I expected from "independent
+  mistakes"; the two models' errors are probably quite correlated (same data, same recipe, same decoder).
+- **Kaggle:** EfficientNet-B3 alone 0.68352 (SUB-005), ensemble **0.69073** (SUB-006). Before submitting I decided to
+  keep whichever the holdout preferred (the ensemble) unless the leaderboard clearly disagreed; it agreed, and the gap
+  on the leaderboard (+0.0072) is larger than on the holdout (+0.0016). On test the ensemble predicts fewer non-empty
+  defect_c masks (1,345 vs 1,774), matching its higher defect_c empty accuracy on the holdout. My reading: B3's very
+  loose defect_c setting (τ 0.3, no gate) was tuned closely to the holdout and transferred less well; averaging two
+  models gave settings that generalise a little better (leaderboard / strict: 0.932 vs 0.925).
+
+## EXP-008 — Ablation: the same ResNet-34 U-Net with random encoder weights (2026-11-02)
+- **Milestone:** 3 · Kaggle notebook `unet-r34-random-init-training & loss-study` version 1 (3,710 s, T4) ·
+  W&B `M3-unet-r34-cls-random-init-30ep-1102-2211` (+ artifact `unet-r34-cls-random-init`)
+- **Why:** EXP-003 vs EXP-005 could not tell me how much ImageNet pretraining helps, because the architecture,
+  epochs and augmentation all differed. Here the only change from EXP-005 is `encoder_weights=None`.
+- **Training:** best epoch 27 (gated strict@0.5 0.631; pretrained: 0.683). The curve was noisy early (0.35–0.49 for
+  epochs 2–7) and only flattened when the cosine schedule brought the learning rate near zero.
+
+| holdout strict | random weights | ImageNet weights (EXP-005) | gain from pretraining |
+|---|---|---|---|
+| τ 0.7, no filter, no gate | 0.6162 | 0.6748 | +0.059 |
+| tuned τ + min area | 0.6562 | 0.7001 | +0.044 |
+| tuned τ + min area + gate | 0.6687 | 0.7077 | +0.039 |
+
+  Foreground Dice / empty accuracy: a 0.333 / 0.945 · b 0.335 / 0.979 · c 0.594 / 0.829 · d 0.671 / 0.886
+  (pretrained: a 0.396 / 0.955 · b 0.376 / 0.983 · c 0.630 / 0.892 · d 0.715 / 0.947).
+- **Reading:** pretraining helps every class, by about +0.04 overall after tuning. Pretrained edge and texture
+  filters transfer to grey steel images even though ImageNet is colour photos. It also helps empty pairs (defect_d
+  0.886 → 0.947), so the pretrained model produces fewer false specks, not only better outlines.
+  Putting this next to earlier runs: the randomly initialised ResNet-34 with the full EXP-005 recipe (0.669) beats
+  the *pretrained* ResNet-34 with the short EXP-001 recipe (0.570). In this project the training recipe was worth more
+  than the pretrained weights. That second comparison is bundled, not clean.
+- **Limit:** one seed; the random-weight model might gain more from extra epochs than the pretrained one did.
+
+## EXP-009 — Loss study: BCE vs Dice vs BCE + Dice (2026-11-02)
+- **Milestone:** 3 · same Kaggle notebook, version 2 (3,632 s) · W&B `M3-loss-bce-10ep-1102-2212`,
+  `M3-loss-dice-10ep-1102-2232`, `M3-loss-bce-dice-10ep-1102-2252`
+- **Why:** DEC-004 (0.5·BCE + 0.5·Dice) had no evidence behind it. Everything is fixed (pretrained ResNet-34 +
+  classification head, augmentation, 1-epoch warm-up + cosine, same starting weights and data order); only the
+  segmentation loss changes. To fit three runs in my GPU budget each run has 10 epochs instead of 30.
+
+| holdout strict (10 epochs) | BCE | Dice | BCE + Dice |
+|---|---|---|---|
+| τ 0.7, no filter, no gate | 0.5529 | 0.5217 | **0.6410** |
+| tuned τ + min area | 0.6237 | 0.5840 | **0.6750** |
+| tuned τ + min area + gate | 0.6248 | 0.6704 | **0.6922** |
+
+| foreground Dice / empty acc. | defect_a | defect_b | defect_c | defect_d |
+|---|---|---|---|---|
+| BCE | 0.082 / 0.996 | **0.000** / 1.000 | 0.545 / 0.918 | 0.641 / 0.968 |
+| Dice | 0.301 / 0.966 | 0.261 / 0.985 | 0.602 / 0.810 | 0.658 / 0.955 |
+| BCE + Dice | 0.372 / 0.953 | 0.307 / 0.990 | 0.613 / 0.860 | 0.689 / 0.970 |
+
+- **Reading:**
+  - **BCE alone** almost never predicts the rare classes: defect_b foreground Dice is 0 and defect_a 0.08. Defect
+    pixels are a tiny share of all pixels, so BCE gets a low loss by predicting background everywhere. That gives
+    near-perfect empty accuracy but no real overlap.
+  - **Dice alone** finds the rare classes but leaves specks on empty pairs, because my Dice term is computed only on
+    pairs that contain a defect and gives no signal on empty ones. Without the gate it is the worst (0.584); the
+    presence gate adds +0.086 here, against +0.011 for BCE + Dice. So how useful the gate is depends on the loss.
+  - **BCE + Dice** is best on every class: BCE keeps empty pairs empty and Dice keeps the rare classes alive.
+    This supports DEC-004 with evidence.
+  - At 10 epochs BCE + Dice reaches 0.692; the 30-epoch run (EXP-005) reached 0.708, so the extra 20 epochs were
+    worth about +0.016.
+- **Limit:** 10 epochs and one seed. BCE was still improving at epoch 10 (gated 0.594), so a longer run could narrow
+  the gap, but its defect_b score of 0 is a structural problem, not slow training.
+
+## EXP-010 — Milestone 3 Q8/Q9: scratch vs ResNet-34 vs EfficientNet-B0, 5 epochs, and a loss collapse (2026-11-03)
+- **Milestone:** 3 (form Q8/Q9) · Kaggle notebook `milestone-3-questions` v1 (2,347 s) and v2 (2,430 s) ·
+  W&B runs `M3-q8-<model>-5ep…` (v2 names end in `-dice-batch`) and `M3-questions-answers…`
+- **Setup (as the form specifies):** AdamW lr 3e-4, weight decay 1e-2, batch 16, 5 epochs, no augmentation,
+  CompoundLoss(α 0.5, β 0.5, smooth 1.0), 1-channel input, same split; scored at τ 0.5 with no post-processing.
+  Models: my scratch U-Net (Model 1 architecture, 7.76 M), smp U-Net ResNet-34 ImageNet (24.43 M), smp U-Net
+  EfficientNet-B0 ImageNet (6.25 M). Same metrics for all three, including image-level presence F1/accuracy.
+- **Run 1 — Dice computed per image–class pair:** both pretrained models **collapsed** at epoch 3. Training loss
+  fell from 0.48 to 0.14, foreground Dice went to ~0 and the official score to 0.300, which is exactly the score of
+  an all-empty submission. Epoch 5 official: scratch 0.565 · ResNet-34 0.300 · EfficientNet-B0 0.374.
+  The collapsed ResNet-34 had the *lowest* validation loss (0.156 vs 0.479), so the loss hid the failure.
+- **Hypothesis:** with smoothing, an empty prediction on an empty pair gets a perfect Dice of 1, and 84% of pairs
+  are empty, so "predict nothing" is a cheap minimum of this loss. The pretrained models learn fast enough to reach
+  it within 3 epochs.
+- **Run 2 — one change, Dice computed once over the whole batch:** no collapse.
+
+| epoch 5 (τ 0.5) | scratch U-Net | ResNet-34 | EfficientNet-B0 |
+|---|---|---|---|
+| train / val loss | 0.326 / 0.316 | 0.251 / 0.272 | 0.172 / 0.163 |
+| gap (val − train) | −0.011 | +0.021 | −0.009 |
+| foreground Dice | 0.275 | 0.343 | **0.439** |
+| official score | 0.480 | 0.534 | **0.604** |
+| presence macro F1 / accuracy | 0.285 / 0.832 | 0.351 / 0.892 | **0.401 / 0.918** |
+| epoch-1 foreground Dice | 0.070 | 0.221 | 0.384 |
+| peak GPU memory | 2.62 GB | **1.88 GB** | 2.66 GB |
+
+- **Reading:**
+  - Pretraining wins at epoch 5 (+0.054 official for ResNet-34 over scratch) and learns much faster: epoch-1
+    foreground Dice 0.221 vs 0.070.
+  - ResNet-34's generalisation gap is not tighter: its validation loss is slightly above its training loss, while
+    the scratch model's is below. At 5 epochs neither model overfits much.
+  - EfficientNet-B0 has 3.9× fewer parameters but the best score. It used *more* peak GPU memory than ResNet-34
+    (2.66 vs 1.88 GB): depthwise-separable blocks save weights, but their expanded intermediate activations at
+    128×800 cost memory. Fewer parameters does not mean less VRAM.
+  - Run 1 supports DEC-004's design: in my own training loss the Dice term only counts pairs that contain a defect,
+    so this all-empty shortcut cannot happen.
+- **Form answers** come from run 2, because batch-wide Dice is the usual formulation of this loss.
+
 ---
 
 ## Submissions
@@ -88,4 +270,7 @@ Two validation scores appear below:
 | — | 2026-10-08 | none (all empty) | — | — | 0.27337 |
 | SUB-001 | 2026-10-22 | EXP-001 pretrained U-Net | τ 0.7 | 0.470 | 0.43421 |
 | SUB-002 | 2026-10-24 | EXP-001 pretrained U-Net | per-class τ + min area | 0.570 | 0.52730 |
-| SUB-003 | 2026-10-25 | EXP-003 U-Net from scratch | per-class τ + min area | 0.580 | **0.56329** |
+| SUB-003 | 2026-10-25 | EXP-003 U-Net from scratch | per-class τ + min area | 0.580 | 0.56329 |
+| SUB-004 | 2026-10-26 | EXP-005 pretrained U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.708 | 0.65208 |
+| SUB-005 | 2026-11-01 | EXP-006 EfficientNet-B3 U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.739 | 0.68352 |
+| SUB-006 | 2026-11-01 | EXP-007 ensemble ResNet-34 + EfficientNet-B3 | per-class τ + min area + gate, flip TTA | 0.741 | **0.69073** |
