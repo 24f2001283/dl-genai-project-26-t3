@@ -261,6 +261,80 @@ Two validation scores appear below:
     so this all-empty shortcut cannot happen.
 - **Form answers** come from run 2, because batch-wide Dice is the usual formulation of this loss.
 
+## EXP-011 — Evaluation of all models on the holdout with common metrics, honesty checks and error analysis (2026-11-04)
+- **Milestone:** 4 · Kaggle notebook `m4-evaluation` (scriptVersionId 365679721, 636 s, T4) · W&B runs
+  `M4-eval-model1-scratch-unet-…`, `M4-eval-model2-unet-r34-cls-…`, `M4-eval-model3-unet-effb3-cls-…`,
+  `M4-eval-ensemble-r34-effb3-…`, `M4-evaluation-analysis-1104-2142` (+ artifact `evaluation-tables`)
+- **Why:** my models had been scored with different metrics in different notebooks; I had never checked how much
+  tuning on the holdout inflates my numbers or whether small gains are real; and I had not looked at *what kind* of
+  errors the final model makes. All models are loaded from their W&B artifacts and scored on the same 2,279 images
+  with their own tuned post-processing (exactly as submitted).
+
+| holdout (2,279 images) | Model 1 scratch | Model 2 ResNet-34 | Model 3 EfficientNet-B3 | ensemble |
+|---|---|---|---|---|
+| foreground Dice | 0.489 | 0.604 | **0.653** | 0.648 |
+| empty accuracy | 0.792 | 0.949 | 0.940 | **0.958** |
+| official score (0.7/0.2/0.1) | 0.621 | 0.718 | **0.751** | 0.749 |
+| strict score | 0.580 | 0.708 | 0.739 | **0.741** |
+| presence macro F1 | 0.449 | 0.719 | 0.746 | **0.753** |
+| presence accuracy | 0.797 | 0.934 | 0.933 | **0.946** |
+| presence F1 a / b / c / d | 0.37 / 0.22 / 0.61 / 0.60 | 0.63 / 0.56 / 0.86 / 0.82 | 0.68 / 0.60 / 0.83 / 0.88 | 0.69 / 0.59 / 0.88 / 0.86 |
+
+  The strict numbers match the earlier notebooks exactly (0.5800 / 0.7077 / 0.7393 / 0.7408), so the pipeline is
+  reproduced from the saved artifacts.
+
+- **Is tuning on the holdout inflating my scores?** I tuned on one random half and scored the other half, then swapped:
+
+| | tuned and scored on the full holdout | split-half (honest) | optimism |
+|---|---|---|---|
+| Model 1 | 0.5800 | 0.5762 | 0.004 |
+| Model 2 | 0.7077 | 0.7049 | 0.003 |
+| Model 3 | 0.7393 | 0.7347 | 0.005 |
+| ensemble | 0.7408 | 0.7365 | 0.004 |
+
+  The inflation is under 0.005 for every model, and the ranking does not change. So the gap between my holdout and
+  the leaderboard (ratio 0.92–0.97) is **not** caused by over-tuned thresholds; it must come from differences
+  between my holdout and the test images.
+
+- **Which differences are real?** Paired bootstrap over holdout images (2,000 resamples, 95% interval):
+
+| comparison | Δ strict | 95% interval | P(Δ ≤ 0) |
+|---|---|---|---|
+| pretrained recipe (Model 2) vs scratch (Model 1) | +0.128 | +0.118 to +0.138 | 0.000 |
+| EfficientNet-B3 vs ResNet-34 encoder | +0.032 | +0.024 to +0.039 | 0.000 |
+| ensemble vs EfficientNet-B3 alone | +0.002 | −0.003 to +0.007 | 0.27 |
+| presence gate on vs off (Model 2) | +0.008 | +0.003 to +0.012 | 0.002 |
+| horizontal-flip TTA vs none (Model 3) | +0.004 | +0.001 to +0.008 | 0.014 |
+
+  The encoder, the gate and TTA are real (small but reliably positive) gains; the ensemble's holdout gain is **not**
+  distinguishable from zero, even though it scored +0.007 higher on the leaderboard (SUB-006).
+
+- **More flip views (Model 3, split-half strict):** none 0.7325 · horizontal 0.7347 · horizontal + vertical 0.7371 ·
+  all four views (identity, h, v, h+v) **0.7433**. Using all four views is worth about +0.009 over what I submitted.
+
+- **Error analysis (final ensemble):**
+
+| class | positive pairs | missed completely | Dice when found | share of Dice loss from misses | false alarms on empty pairs | median false-alarm size |
+|---|---|---|---|---|---|---|
+| defect_a | 216 | 70 (32%) | 0.625 | 56% | 64 / 2,063 (3.1%) | 481 px |
+| defect_b | 63 | 25 (40%) | 0.648 | 65% | 29 / 2,216 (1.3%) | 735 px |
+| defect_c | 820 | 59 (7%) | 0.728 | 22% | 144 / 1,459 (9.9%) | 1,043 px |
+| defect_d | 342 | 21 (6%) | 0.820 | 27% | 85 / 1,937 (4.4%) | 1,335 px |
+
+  Detection rate by true defect size (<500 / 500–2k / 2k–8k / >8k px): a 0.58 / 0.82 / 0.75 / – ·
+  b 0.57 / 0.62 / 1.00 / – · c 0.80 / 0.91 / 0.95 / 0.99 · d 0.43 / 0.84 / 0.98 / 0.97.
+- **Reading:**
+  - The two rare classes fail by **missing defects**: a third of defect_a and 40% of defect_b are not found at all,
+    and those misses cause most of their Dice loss. Small defects (< 500 px) are found only about half the time.
+  - The two common classes fail mostly at the **boundaries**: they are found 93–94% of the time and most of their
+    Dice loss comes from imperfect overlap. When found, pixel recall is a little higher than pixel precision
+    (c 0.78 vs 0.74), so masks are slightly too large.
+  - False alarms are **not small specks**: the median false-alarm region is 480–1,335 px, bigger than any minimum
+    area I can set without deleting real defects. defect_c has the most (10% of its empty pairs), matching its
+    lowest empty accuracy. Removing them needs a better model, not more post-processing.
+  - Next ideas this points to: four-view TTA (measured, +0.009); handling rare classes (more weight or sampling of
+    defect_a/b images) for the misses.
+
 ---
 
 ## Submissions
