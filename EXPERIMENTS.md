@@ -335,6 +335,37 @@ Two validation scores appear below:
   - Next ideas this points to: four-view TTA (measured, +0.009); handling rare classes (more weight or sampling of
     defect_a/b images) for the misses.
 
+## EXP-012 — Milestone 4 Q8/Q10: controlled 6-epoch runs on a 1,200-image subset (2026-11-07)
+- **Milestone:** 4 · Kaggle notebook `m4-questions` (scriptVersionId 366665726, 449 s, T4) · W&B `M4-q10-R0…`,
+  `M4-q10-R0b…`, `M4-q10-R1…`, `M4-q10-R2…`, `M4-questions-answers…`
+- **Setup (fixed by the milestone):** first 1,200 image IDs in sorted order; 960 / 240 stratified split (the form's
+  merge rule left `rare_other` with 1 image, which cannot be stratified, so I also merged the next-smallest group,
+  `defect_a+defect_b`, 2 images); smp U-Net ResNet-34 ImageNet, 1 channel; AdamW 3e-4; batch 16; AMP; 6 epochs; my
+  usual loss (0.5 BCE + 0.5 Dice on pairs with a defect); no augmentation; τ 0.5 (strict >), no area filter.
+- **Runs (one change each from R0):** R0 constant LR, seed 42 · R0b = R0 with seed 7 (seed noise only) ·
+  R1 = 1-epoch warm-up + cosine decay (this is also Q8) · R2 = bounded square-root sampler (weights from Q3).
+
+| run | best official (epoch) | false-alarm rate on empty pairs at best epoch |
+|---|---|---|
+| R0 constant LR | 0.508 (6) | 47.7% |
+| R0b seed 7 | 0.532 (5) | 35.6% |
+| R1 warm-up + cosine | **0.558** (6) | **23.9%** |
+| R2 √ sampler | 0.532 (6) | 26.7% |
+
+  R1 per epoch (train loss / val loss / official): 0.802 / 0.721 / 0.276 · 0.634 / 0.571 / 0.415 · 0.512 / 0.482 / 0.471 ·
+  0.444 / 0.453 / 0.517 · 0.402 / **0.415** / 0.547 · 0.376 / 0.417 / **0.558**.
+- **Reading:**
+  - Seed noise alone is 0.024 (R0 vs R0b), which is large for a 240-image validation set and 6 epochs.
+  - Warm-up + cosine gains +0.050, just above 2 × noise (0.048); the square-root sampler gains +0.023, inside the
+    noise. With one seed per setting even the noise estimate is noisy, so I treat R1's gain as likely but not proven.
+  - The constant-LR runs are unstable: R0's empty accuracy jumps 0.79 → 0.52 between epochs 5 and 6. The cosine
+    schedule lowers the LR at the end, and R1's curves settle smoothly.
+  - In R1 the validation loss is lowest at epoch 5 but the official score is highest at epoch 6: loss and metric
+    disagree, which is why I select checkpoints on the score (DEC-011).
+  - I expected the sampler to *raise* false alarms (it shows the model fewer clean images, 29% instead of 48% of
+    draws). It did not: R2 26.7% vs R0 47.7%. But R0 and R0b already differ by 12 points, so this comparison is
+    dominated by run-to-run instability, not by the sampler.
+
 ---
 
 ## Submissions
