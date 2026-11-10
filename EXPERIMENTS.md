@@ -215,7 +215,7 @@ Two validation scores appear below:
     near-perfect empty accuracy but no real overlap.
   - **Dice alone** finds the rare classes but leaves specks on empty pairs, because my Dice term is computed only on
     pairs that contain a defect and gives no signal on empty ones. Without the gate it is the worst (0.584); the
-    presence gate adds +0.086 here, against +0.011 for BCE + Dice. So how useful the gate is depends on the loss.
+    presence gate adds +0.086 here, against +0.017 for BCE + Dice. So how useful the gate is depends on the loss.
   - **BCE + Dice** is best on every class: BCE keeps empty pairs empty and Dice keeps the rare classes alive.
     This supports DEC-004 with evidence.
   - At 10 epochs BCE + Dice reaches 0.692; the 30-epoch run (EXP-005) reached 0.708, so the extra 20 epochs were
@@ -366,6 +366,31 @@ Two validation scores appear below:
     draws). It did not: R2 26.7% vs R0 47.7%. But R0 and R0b already differ by 12 points, so this comparison is
     dominated by run-to-run instability, not by the sampler.
 
+## EXP-013 — Four-view flip TTA with re-tuned post-processing (2026-11-09)
+- **Milestone:** 5 · Kaggle notebook `milestone-5` (scriptVersionId 367106278, 386 s, T4) · W&B `M5-tta4-tuning-1109-0543`
+  (+ artifacts `unet-effb3-tta4-params`, `ensemble-r34-effb3-tta4-params`)
+- **Why:** EXP-011 showed that averaging four flip views (identity, horizontal, vertical, both) scored higher than the
+  two views I submitted, but that test reused the two-view thresholds. Here every pipeline gets its own tuned
+  thresholds, minimum areas and gates, and is also checked with split-half tuning.
+- **Rule set before running:** submit the four-view ensemble only if its split-half score beats the two-view
+  ensemble's split-half score.
+
+| pipeline | strict (tuned on full holdout) | strict (split-half) | official | presence macro F1 |
+|---|---|---|---|---|
+| EfficientNet-B3, 2 views | 0.7393 | 0.7347 | 0.7512 | 0.746 |
+| EfficientNet-B3, 4 views | **0.7453** | **0.7433** | **0.7549** | 0.758 |
+| ensemble, 2 views (submitted, SUB-006) | 0.7408 | 0.7365 | 0.7491 | 0.753 |
+| ensemble, 4 views | 0.7448 | 0.7429 | 0.7529 | **0.759** |
+
+  Four-view ensemble settings (τ / min area / gate): a 0.3 / 100 / 0.2 · b 0.4 / 0 / 0.3 · c 0.4 / 25 / 0.2 · d 0.4 / 300 / 0.0.
+- **Reading:** four views add about +0.006 to +0.009 on the honest split-half score for both pipelines, and the
+  ensemble passes my rule (0.7429 > 0.7365). With four views, EfficientNet-B3 alone and the ensemble are tied
+  (0.7433 vs 0.7429) — the ensemble's extra value has shrunk to nothing on the holdout, as in EXP-011. Cost: twice the
+  forward passes per model.
+- **Leaderboard:** submitted as SUB-007 (2026-11-09): public score **0.69708**, up from 0.69073 (SUB-006). The
+  holdout predicted a gain of +0.004 on the full-holdout strict score (0.7408 to 0.7448) and the leaderboard gained
+  +0.006. On 2026-11-11 this put me at rank 139 of 1,280.
+
 ---
 
 ## Submissions
@@ -378,4 +403,5 @@ Two validation scores appear below:
 | SUB-003 | 2026-10-25 | EXP-003 U-Net from scratch | per-class τ + min area | 0.580 | 0.56329 |
 | SUB-004 | 2026-10-26 | EXP-005 pretrained U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.708 | 0.65208 |
 | SUB-005 | 2026-11-01 | EXP-006 EfficientNet-B3 U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.739 | 0.68352 |
-| SUB-006 | 2026-11-01 | EXP-007 ensemble ResNet-34 + EfficientNet-B3 | per-class τ + min area + gate, flip TTA | 0.741 | **0.69073** |
+| SUB-006 | 2026-11-01 | EXP-007 ensemble ResNet-34 + EfficientNet-B3 | per-class τ + min area + gate, flip TTA | 0.741 | 0.69073 |
+| SUB-007 | 2026-11-09 | EXP-013 ensemble ResNet-34 + EfficientNet-B3, four views | re-tuned per-class τ + min area + gate, four-view flip TTA | 0.745 | **0.69708** |
