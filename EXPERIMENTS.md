@@ -215,7 +215,7 @@ Two validation scores appear below:
     near-perfect empty accuracy but no real overlap.
   - **Dice alone** finds the rare classes but leaves specks on empty pairs, because my Dice term is computed only on
     pairs that contain a defect and gives no signal on empty ones. Without the gate it is the worst (0.584); the
-    presence gate adds +0.086 here, against +0.011 for BCE + Dice. So how useful the gate is depends on the loss.
+    presence gate adds +0.086 here, against +0.017 for BCE + Dice. So how useful the gate is depends on the loss.
   - **BCE + Dice** is best on every class: BCE keeps empty pairs empty and Dice keeps the rare classes alive.
     This supports DEC-004 with evidence.
   - At 10 epochs BCE + Dice reaches 0.692; the 30-epoch run (EXP-005) reached 0.708, so the extra 20 epochs were
@@ -261,6 +261,136 @@ Two validation scores appear below:
     so this all-empty shortcut cannot happen.
 - **Form answers** come from run 2, because batch-wide Dice is the usual formulation of this loss.
 
+## EXP-011 — Evaluation of all models on the holdout with common metrics, honesty checks and error analysis (2026-11-04)
+- **Milestone:** 4 · Kaggle notebook `m4-evaluation` (scriptVersionId 365679721, 636 s, T4) · W&B runs
+  `M4-eval-model1-scratch-unet-…`, `M4-eval-model2-unet-r34-cls-…`, `M4-eval-model3-unet-effb3-cls-…`,
+  `M4-eval-ensemble-r34-effb3-…`, `M4-evaluation-analysis-1104-2142` (+ artifact `evaluation-tables`)
+- **Why:** my models had been scored with different metrics in different notebooks; I had never checked how much
+  tuning on the holdout inflates my numbers or whether small gains are real; and I had not looked at *what kind* of
+  errors the final model makes. All models are loaded from their W&B artifacts and scored on the same 2,279 images
+  with their own tuned post-processing (exactly as submitted).
+
+| holdout (2,279 images) | Model 1 scratch | Model 2 ResNet-34 | Model 3 EfficientNet-B3 | ensemble |
+|---|---|---|---|---|
+| foreground Dice | 0.489 | 0.604 | **0.653** | 0.648 |
+| empty accuracy | 0.792 | 0.949 | 0.940 | **0.958** |
+| official score (0.7/0.2/0.1) | 0.621 | 0.718 | **0.751** | 0.749 |
+| strict score | 0.580 | 0.708 | 0.739 | **0.741** |
+| presence macro F1 | 0.449 | 0.719 | 0.746 | **0.753** |
+| presence accuracy | 0.797 | 0.934 | 0.933 | **0.946** |
+| presence F1 a / b / c / d | 0.37 / 0.22 / 0.61 / 0.60 | 0.63 / 0.56 / 0.86 / 0.82 | 0.68 / 0.60 / 0.83 / 0.88 | 0.69 / 0.59 / 0.88 / 0.86 |
+
+  The strict numbers match the earlier notebooks exactly (0.5800 / 0.7077 / 0.7393 / 0.7408), so the pipeline is
+  reproduced from the saved artifacts.
+
+- **Is tuning on the holdout inflating my scores?** I tuned on one random half and scored the other half, then swapped:
+
+| | tuned and scored on the full holdout | split-half (honest) | optimism |
+|---|---|---|---|
+| Model 1 | 0.5800 | 0.5762 | 0.004 |
+| Model 2 | 0.7077 | 0.7049 | 0.003 |
+| Model 3 | 0.7393 | 0.7347 | 0.005 |
+| ensemble | 0.7408 | 0.7365 | 0.004 |
+
+  The inflation is under 0.005 for every model, and the ranking does not change. So the gap between my holdout and
+  the leaderboard (ratio 0.92–0.97) is **not** caused by over-tuned thresholds; it must come from differences
+  between my holdout and the test images.
+
+- **Which differences are real?** Paired bootstrap over holdout images (2,000 resamples, 95% interval):
+
+| comparison | Δ strict | 95% interval | P(Δ ≤ 0) |
+|---|---|---|---|
+| pretrained recipe (Model 2) vs scratch (Model 1) | +0.128 | +0.118 to +0.138 | 0.000 |
+| EfficientNet-B3 vs ResNet-34 encoder | +0.032 | +0.024 to +0.039 | 0.000 |
+| ensemble vs EfficientNet-B3 alone | +0.002 | −0.003 to +0.007 | 0.27 |
+| presence gate on vs off (Model 2) | +0.008 | +0.003 to +0.012 | 0.002 |
+| horizontal-flip TTA vs none (Model 3) | +0.004 | +0.001 to +0.008 | 0.014 |
+
+  The encoder, the gate and TTA are real (small but reliably positive) gains; the ensemble's holdout gain is **not**
+  distinguishable from zero, even though it scored +0.007 higher on the leaderboard (SUB-006).
+
+- **More flip views (Model 3, split-half strict):** none 0.7325 · horizontal 0.7347 · horizontal + vertical 0.7371 ·
+  all four views (identity, h, v, h+v) **0.7433**. Using all four views is worth about +0.009 over what I submitted.
+
+- **Error analysis (final ensemble):**
+
+| class | positive pairs | missed completely | Dice when found | share of Dice loss from misses | false alarms on empty pairs | median false-alarm size |
+|---|---|---|---|---|---|---|
+| defect_a | 216 | 70 (32%) | 0.625 | 56% | 64 / 2,063 (3.1%) | 481 px |
+| defect_b | 63 | 25 (40%) | 0.648 | 65% | 29 / 2,216 (1.3%) | 735 px |
+| defect_c | 820 | 59 (7%) | 0.728 | 22% | 144 / 1,459 (9.9%) | 1,043 px |
+| defect_d | 342 | 21 (6%) | 0.820 | 27% | 85 / 1,937 (4.4%) | 1,335 px |
+
+  Detection rate by true defect size (<500 / 500–2k / 2k–8k / >8k px): a 0.58 / 0.82 / 0.75 / – ·
+  b 0.57 / 0.62 / 1.00 / – · c 0.80 / 0.91 / 0.95 / 0.99 · d 0.43 / 0.84 / 0.98 / 0.97.
+- **Reading:**
+  - The two rare classes fail by **missing defects**: a third of defect_a and 40% of defect_b are not found at all,
+    and those misses cause most of their Dice loss. Small defects (< 500 px) are found only about half the time.
+  - The two common classes fail mostly at the **boundaries**: they are found 93–94% of the time and most of their
+    Dice loss comes from imperfect overlap. When found, pixel recall is a little higher than pixel precision
+    (c 0.78 vs 0.74), so masks are slightly too large.
+  - False alarms are **not small specks**: the median false-alarm region is 480–1,335 px, bigger than any minimum
+    area I can set without deleting real defects. defect_c has the most (10% of its empty pairs), matching its
+    lowest empty accuracy. Removing them needs a better model, not more post-processing.
+  - Next ideas this points to: four-view TTA (measured, +0.009); handling rare classes (more weight or sampling of
+    defect_a/b images) for the misses.
+
+## EXP-012 — Milestone 4 Q8/Q10: controlled 6-epoch runs on a 1,200-image subset (2026-11-07)
+- **Milestone:** 4 · Kaggle notebook `m4-questions` (scriptVersionId 366665726, 449 s, T4) · W&B `M4-q10-R0…`,
+  `M4-q10-R0b…`, `M4-q10-R1…`, `M4-q10-R2…`, `M4-questions-answers…`
+- **Setup (fixed by the milestone):** first 1,200 image IDs in sorted order; 960 / 240 stratified split (the form's
+  merge rule left `rare_other` with 1 image, which cannot be stratified, so I also merged the next-smallest group,
+  `defect_a+defect_b`, 2 images); smp U-Net ResNet-34 ImageNet, 1 channel; AdamW 3e-4; batch 16; AMP; 6 epochs; my
+  usual loss (0.5 BCE + 0.5 Dice on pairs with a defect); no augmentation; τ 0.5 (strict >), no area filter.
+- **Runs (one change each from R0):** R0 constant LR, seed 42 · R0b = R0 with seed 7 (seed noise only) ·
+  R1 = 1-epoch warm-up + cosine decay (this is also Q8) · R2 = bounded square-root sampler (weights from Q3).
+
+| run | best official (epoch) | false-alarm rate on empty pairs at best epoch |
+|---|---|---|
+| R0 constant LR | 0.508 (6) | 47.7% |
+| R0b seed 7 | 0.532 (5) | 35.6% |
+| R1 warm-up + cosine | **0.558** (6) | **23.9%** |
+| R2 √ sampler | 0.532 (6) | 26.7% |
+
+  R1 per epoch (train loss / val loss / official): 0.802 / 0.721 / 0.276 · 0.634 / 0.571 / 0.415 · 0.512 / 0.482 / 0.471 ·
+  0.444 / 0.453 / 0.517 · 0.402 / **0.415** / 0.547 · 0.376 / 0.417 / **0.558**.
+- **Reading:**
+  - Seed noise alone is 0.024 (R0 vs R0b), which is large for a 240-image validation set and 6 epochs.
+  - Warm-up + cosine gains +0.050, just above 2 × noise (0.048); the square-root sampler gains +0.023, inside the
+    noise. With one seed per setting even the noise estimate is noisy, so I treat R1's gain as likely but not proven.
+  - The constant-LR runs are unstable: R0's empty accuracy jumps 0.79 → 0.52 between epochs 5 and 6. The cosine
+    schedule lowers the LR at the end, and R1's curves settle smoothly.
+  - In R1 the validation loss is lowest at epoch 5 but the official score is highest at epoch 6: loss and metric
+    disagree, which is why I select checkpoints on the score (DEC-011).
+  - I expected the sampler to *raise* false alarms (it shows the model fewer clean images, 29% instead of 48% of
+    draws). It did not: R2 26.7% vs R0 47.7%. But R0 and R0b already differ by 12 points, so this comparison is
+    dominated by run-to-run instability, not by the sampler.
+
+## EXP-013 — Four-view flip TTA with re-tuned post-processing (2026-11-09)
+- **Milestone:** 5 · Kaggle notebook `milestone-5` (scriptVersionId 367106278, 386 s, T4) · W&B `M5-tta4-tuning-1109-0543`
+  (+ artifacts `unet-effb3-tta4-params`, `ensemble-r34-effb3-tta4-params`)
+- **Why:** EXP-011 showed that averaging four flip views (identity, horizontal, vertical, both) scored higher than the
+  two views I submitted, but that test reused the two-view thresholds. Here every pipeline gets its own tuned
+  thresholds, minimum areas and gates, and is also checked with split-half tuning.
+- **Rule set before running:** submit the four-view ensemble only if its split-half score beats the two-view
+  ensemble's split-half score.
+
+| pipeline | strict (tuned on full holdout) | strict (split-half) | official | presence macro F1 |
+|---|---|---|---|---|
+| EfficientNet-B3, 2 views | 0.7393 | 0.7347 | 0.7512 | 0.746 |
+| EfficientNet-B3, 4 views | **0.7453** | **0.7433** | **0.7549** | 0.758 |
+| ensemble, 2 views (submitted, SUB-006) | 0.7408 | 0.7365 | 0.7491 | 0.753 |
+| ensemble, 4 views | 0.7448 | 0.7429 | 0.7529 | **0.759** |
+
+  Four-view ensemble settings (τ / min area / gate): a 0.3 / 100 / 0.2 · b 0.4 / 0 / 0.3 · c 0.4 / 25 / 0.2 · d 0.4 / 300 / 0.0.
+- **Reading:** four views add about +0.006 to +0.009 on the honest split-half score for both pipelines, and the
+  ensemble passes my rule (0.7429 > 0.7365). With four views, EfficientNet-B3 alone and the ensemble are tied
+  (0.7433 vs 0.7429) — the ensemble's extra value has shrunk to nothing on the holdout, as in EXP-011. Cost: twice the
+  forward passes per model.
+- **Leaderboard:** submitted as SUB-007 (2026-11-09): public score **0.69708**, up from 0.69073 (SUB-006). The
+  holdout predicted a gain of +0.004 on the full-holdout strict score (0.7408 to 0.7448) and the leaderboard gained
+  +0.006. On 2026-11-11 this put me at rank 139 of 1,280.
+
 ---
 
 ## Submissions
@@ -273,4 +403,5 @@ Two validation scores appear below:
 | SUB-003 | 2026-10-25 | EXP-003 U-Net from scratch | per-class τ + min area | 0.580 | 0.56329 |
 | SUB-004 | 2026-10-26 | EXP-005 pretrained U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.708 | 0.65208 |
 | SUB-005 | 2026-11-01 | EXP-006 EfficientNet-B3 U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.739 | 0.68352 |
-| SUB-006 | 2026-11-01 | EXP-007 ensemble ResNet-34 + EfficientNet-B3 | per-class τ + min area + gate, flip TTA | 0.741 | **0.69073** |
+| SUB-006 | 2026-11-01 | EXP-007 ensemble ResNet-34 + EfficientNet-B3 | per-class τ + min area + gate, flip TTA | 0.741 | 0.69073 |
+| SUB-007 | 2026-11-09 | EXP-013 ensemble ResNet-34 + EfficientNet-B3, four views | re-tuned per-class τ + min area + gate, four-view flip TTA | 0.745 | **0.69708** |
