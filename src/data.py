@@ -33,6 +33,17 @@ def holdout_split(rle_table: pd.DataFrame):
     return train_ids, val_ids
 
 
+def sqrt_sampler_weights(image_ids, rle_table: pd.DataFrame, cap: float = 5.0) -> np.ndarray:
+    """Per-image sampling weight min(sqrt(n_clean / n_group), cap), group = defect combination (as in EXP-012).
+
+    Rare combinations (e.g. images with defect_b) are drawn more often, clean images less often.
+    """
+    combo = combination_strings(rle_table).loc[list(image_ids)]
+    groups = combo.value_counts()
+    weight = np.minimum(np.sqrt(groups["clean"] / groups), cap)
+    return combo.map(weight).to_numpy(dtype=np.float64)
+
+
 def normalise(x: np.ndarray) -> np.ndarray:
     """Per-image z-score; the std floor stops near-blank strips from being blown up."""
     return (x - x.mean()) / max(float(x.std()), 0.05)

@@ -2,6 +2,7 @@
 import segmentation_models_pytorch as smp
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from config import CLASSES
 
@@ -42,15 +43,39 @@ class UNet(nn.Module):
         return self.head(x)                                               # [B, 4, 128, 800] logits
 
 
-def build_model(name: str, pretrained: bool = True) -> nn.Module:
-    """'scratch' -> UNet; 'resnet34' / 'efficientnet-b3' -> smp U-Net with an image-level presence head.
+DECODERS = {"unet": smp.Unet, "fpn": smp.FPN, "unetplusplus": smp.UnetPlusPlus}
+
+
+class ScaledInput(nn.Module):
+    """Runs the network on an enlarged copy of the strip and shrinks the mask logits back to the original size.
+
+    The encoder reduces the size 32 times, so a 128-pixel-high strip is only 4 cells high at the bottom of the U-Net
+    and a 50-pixel defect covers less than one cell. Enlarging the input gives small defects more cells.
+    Output shapes are unchanged: (mask logits [B, 4, H, W], presence logits [B, 4]).
+    """
+
+    def __init__(self, net: nn.Module, scale=(2, 1)):
+        super().__init__()
+        self.net, self.scale = net, tuple(float(s) for s in scale)
+
+    def forward(self, x):
+        size = x.shape[-2:]
+        seg, cls = self.net(F.interpolate(x, scale_factor=self.scale, mode="bilinear", align_corners=False))
+        return F.interpolate(seg, size=size, mode="bilinear", align_corners=False), cls
+
+
+def build_model(name: str, pretrained: bool = True, decoder: str = "unet", scale=(1, 1)) -> nn.Module:
+    """'scratch' -> UNet; any smp encoder name (e.g. 'resnet34', 'efficientnet-b3') -> smp decoder with an
+    image-level presence head, optionally wrapped in ScaledInput.
 
     The smp models return (mask logits [B, 4, H, W], presence logits [B, 4]).
+    The defaults (decoder 'unet', scale (1, 1)) build exactly Models 2 and 3, so their saved weights still load.
     """
     if name == "scratch":
         return UNet()
-    return smp.Unet(encoder_name=name, encoder_weights="imagenet" if pretrained else None, in_channels=1,
-                    classes=len(CLASSES), activation=None, aux_params={"classes": len(CLASSES), "dropout": 0.2})
+    net = DECODERS[decoder](encoder_name=name, encoder_weights="imagenet" if pretrained else None, in_channels=1,
+                            classes=len(CLASSES), activation=None, aux_params={"classes": len(CLASSES), "dropout": 0.2})
+    return net if tuple(scale) == (1, 1) else ScaledInput(net, scale)
 
 
 def split_output(out):

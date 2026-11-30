@@ -20,10 +20,11 @@ Holdout = stratified 20% of the training images (2,279 images), scored with each
 | Model 2 | U-Net, ImageNet ResNet-34 encoder + presence head | 0.718 | 0.708 | 0.719 | 0.65208 |
 | Model 3 | U-Net, ImageNet EfficientNet-B3 encoder + presence head | **0.751** | 0.739 | 0.746 | 0.68352 |
 | Ensemble | mean of Model 2 and Model 3 probabilities | 0.749 | 0.741 | 0.753 | 0.69073 |
-| Final system | ensemble + four-view flip TTA, post-processing re-tuned (EXP-013) | 0.753 | **0.745** | 0.759 | **0.69708** |
+| SUB-007 | ensemble + four-view flip TTA, post-processing re-tuned (EXP-013) | 0.753 | 0.745 | 0.759 | 0.69708 |
+| Final system | ensemble EfficientNet-B3 + B4 + ConvNeXt-small, four views (EXP-020) | - | **0.759** | - | **0.71107** |
 
 `strict` counts an empty pair as wrong if any pixel is predicted; it tracks the leaderboard better than the
-pixel-fraction version and is what I tuned on. Full experiment log: [EXPERIMENTS.md](EXPERIMENTS.md) (EXP-001 to EXP-013);
+pixel-fraction version and is what I tuned on. Full experiment log: [EXPERIMENTS.md](EXPERIMENTS.md) (EXP-001 to EXP-020);
 design decisions with evidence: [DECISIONS.md](DECISIONS.md).
 
 Main findings (all measured on the holdout, see EXP-008 to EXP-011):
@@ -45,6 +46,14 @@ Final submission (SUB-007): public leaderboard **0.69708**, rank 139 of 1,280 on
 5. **Inference** — four-view flip test-time augmentation (as is, left-right, top-bottom, both), average the two models, post-process, RLE-encode.
 
 ## Repository
+The main notebook is `notebooks/final_notebook.ipynb`, the latest version of my official Kaggle notebook
+`DL-24f2001283-notebook-t32026`. It holds the whole project in 29 parts, in the order I did it, each with its
+real outputs and the Kaggle notebook and version they come from: data analysis, the baseline, post-processing,
+my three models, the ablations, every milestone's questions, the evaluation, four-view TTA, the experiments after
+the viva and the choice of the final ensemble. Part 29 is the final pipeline in one runnable piece (official
+notebook version 31: EfficientNet-B3 + B4 + ConvNeXt-small, holdout strict 0.7593, leaderboard 0.71107, SUB-008). The `notebooks/milestone-N/`
+folders keep each part as a separate notebook.
+
 ```
 src/                  scripts (run from inside src/)
   config.py           paths, classes, image size, split and tuning settings
@@ -56,7 +65,8 @@ src/                  scripts (run from inside src/)
   postprocess.py      threshold, minimum area, gate; per-class tuning grid
   train.py            train one model, keep the best epoch, tune post-processing
   inference.py        flip TTA, ensembling, submission.csv
-notebooks/milestone-N/   the Kaggle notebooks for each milestone, with their outputs and notes
+notebooks/final_notebook.ipynb   the main notebook: the whole project in one place, with outputs
+notebooks/milestone-N/   the experiment history: the Kaggle notebooks for each milestone, with outputs and notes
 deployment/           Streamlit app (streamlit_app.py) and an equivalent Gradio app (app.py)
 reports/              final project report (PDF)
 EXPERIMENTS.md        every experiment with its numbers and W&B run
