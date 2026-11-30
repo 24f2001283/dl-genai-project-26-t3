@@ -1,0 +1,6 @@
+segmentation-models-pytorch
+timm
+gradio
+pandas
+numpy
+opencv-python-headless
