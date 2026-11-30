@@ -3,3 +3,6 @@ docs/
 wandb_creds.txt
 env_dont_use.txt
 repo-guidelines.md
+
+# model weights for the Cloud Run image (downloaded from W&B, not tracked)
+deployment/cloudrun/weights/
