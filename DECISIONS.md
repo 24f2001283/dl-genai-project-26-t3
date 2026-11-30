@@ -118,3 +118,26 @@ Each decision records what I chose, why, the evidence, and whether I would choos
 - **Evidence:** EXP-006/007 — EfficientNet-B3 alone 0.7393 vs ResNet-34 0.7077 (+0.032); the average 0.7409
   (+0.0016 over B3 alone).
 
+
+## DEC-015 — Rule for adopting a change after the final submission, and keeping SUB-007 (2026-11-14)
+- **Why:** with a single holdout, small differences between runs can be noise. EXP-012's noise estimate came from a
+  240-image subset, so I measured it again on the full holdout before testing anything (EXP-014: 0.0036).
+- **Rule (set before the runs):** adopt a change only if its gain is more than twice the seed noise and the 95%
+  paired bootstrap interval against its control excludes zero.
+- **Evidence:** square-root sampler +0.0039 (EXP-015), input 256 x 800 +0.0046 [−0.0019, +0.0110] (EXP-016),
+  EfficientNet-B4 +0.0007 [−0.0059, +0.0072] vs Model 3 (EXP-017). None passes.
+- **Decision:** the final system stays the four-view ensemble of SUB-007 (leaderboard 0.69708).
+
+## DEC-016 — One main notebook (2026-11-20)
+- **Why:** after the first viva the feedback was that my work was spread over many Kaggle notebooks.
+- **Decision:** `notebooks/final_notebook.ipynb`, the latest version of the official notebook, holds every milestone
+  notebook in order with its real outputs (29 parts, each naming its Kaggle notebook and version). Part 29 is the
+  final pipeline in one runnable piece (official notebook version 31, SUB-008), with training behind `RUN_TRAINING`
+  because it does not fit in one session; it re-scored the final system at 0.7593 and wrote the SUB-008 submission.
+
+## DEC-017 — Final ensemble: EfficientNet-B3 + B4 + ConvNeXt-small (2026-11-30)
+- **Why:** EXP-018 showed the leaderboard gap comes from a harder test set, so post-processing could not close it;
+  the only remaining lever was a better model average. My two members shared a decoder and made similar mistakes.
+- **Evidence:** EXP-020 split-half score 0.7533 vs 0.7377 for SUB-007's ensemble (+0.0156, rule: at least +0.003);
+  leaderboard 0.69708 → 0.71107 (SUB-008).
+- **Cost:** three models and four views = twelve forward passes per image; inference still under 5 minutes on a T4.

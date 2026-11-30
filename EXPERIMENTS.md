@@ -393,6 +393,115 @@ Two validation scores appear below:
 
 ---
 
+## EXP-014 — Control run and seed noise on the full holdout (2026-11-14)
+- **Milestone:** 5 · Kaggle notebook `milestone-5-experiments` v6 (control, scriptVersionId 369508295, 1,505 s, T4) and
+  v7 (seed 7, scriptVersionId 369508636) · W&B `M5-control-r34-10ep-1114-1742`, `M5-seed7-r34-10ep-1114-1743`
+  (+ artifact `exp-control-r34-10ep`)
+- **Why:** after SUB-007 I wanted to test changes aimed at the small-defect misses found in EXP-011. EXP-012
+  measured seed noise of 0.024, but on a 240-image subset; I needed the noise on the full 2,279-image holdout
+  before I could judge any change.
+- **Setup:** the EXP-009 recipe (ResNet-34 + presence head, BCE + Dice, warm-up + cosine, 10 epochs), run twice
+  with training seeds 42 and 7. The split always uses seed 42.
+- **Rule set before the lever runs:** adopt a change only if its gain is more than twice the seed noise and its
+  95% paired bootstrap interval against the control (2,000 resamples of holdout images) excludes zero.
+
+| run | best gated strict@0.5 (epoch) | tuned τ + min area | tuned + gate |
+|---|---|---|---|
+| control, seed 42 | 0.6515 (10) | 0.6752 | **0.6897** |
+| seed 7 | 0.6571 (10) | 0.6753 | **0.6933** |
+
+- **Reading:** the seed noise is 0.0036, much smaller than the subset estimate, so the bar for a change is about
+  +0.007. The control reproduces EXP-009 (0.6922) within that noise. Detection of defects under 500 pixels in the
+  control: defect_a 0.444 (126 defects), defect_b 0.500 (28), defect_c 0.631 (65), defect_d 0.286 (7).
+
+## EXP-015 — Square-root sampler on the full data (2026-11-14)
+- **Milestone:** 5 · `milestone-5-experiments` v10 · W&B `M5-sqrt-r34-10ep-1114-2111`
+- **Why:** defect_a and defect_b were missed completely in 32% and 40% of their images (EXP-011). The sampler from
+  M4 Q3 (weight min(√(n_clean / n_group), 5) per defect combination) shows rare combinations more often. In EXP-012
+  its +0.023 was inside the subset noise.
+- **Result:** tuned + gate 0.6936 vs control 0.6897 (+0.0039). defect_b foreground Dice 0.349 → 0.422; detection of
+  defect_b under 500 px 0.500 → 0.643. (The run stopped at a bug in the new comparison cell after training and
+  tuning had finished, so it has no bootstrap interval; the bug was fixed for the later runs.)
+- **Decision:** not adopted, the gain is the size of the seed noise. It does help the rarest class.
+
+## EXP-016 — Input enlarged to 256 x 800 inside the model (2026-11-15)
+- **Milestone:** 5 · `milestone-5-experiments` v16 (2,550 s) · W&B `M5-scale2x1-r34-10ep-1115-1714`
+- **Why:** the encoder reduces the size 32 times, so the 128-pixel-high strip is only 4 cells high at the bottom of
+  the U-Net and a small defect covers less than one cell. Doubling the height gives small defects more cells.
+  The mask logits are shrunk back to 128 x 800, so loss, metric and RLE are unchanged.
+- **Result:** tuned + gate 0.6942 vs control 0.6897: **+0.0046, 95% interval [−0.0019, +0.0110]**. Per class
+  (foreground Dice / found): a 0.365 / 0.593 → 0.378 / 0.625, b 0.349 / 0.571 → 0.309 / 0.556,
+  c 0.604 / 0.872 → 0.610 / 0.870, d 0.718 / 0.927 → 0.698 / 0.883.
+- **Decision:** not adopted, the interval includes zero. The hypothesis that resolution causes the small-defect
+  misses is not supported by this run.
+
+## EXP-017 — EfficientNet-B4 encoder, full 30-epoch recipe (2026-11-18)
+- **Milestone:** 5 · `milestone-5-experiments` v19 · W&B `M5-b4-30ep-1118-0955` (+ artifact `exp-b4-30ep`)
+- **Why:** the encoder swap ResNet-34 → EfficientNet-B3 was my largest single gain (+0.032, EXP-006). B4 has
+  20.23 M parameters against 13.16 M. Compared with Model 3 re-scored in the same run on the same images.
+- **Result:** best gated strict@0.5 0.7154 (epoch 22; Model 3 had 0.7194 at epoch 25); tuned + gate **0.7400 vs
+  0.7393** for Model 3 (which reproduced its M3 value exactly): **+0.0007, 95% interval [−0.0059, +0.0072]**.
+  Foreground Dice B4 vs B3: a 0.418 / 0.424, b 0.396 / 0.373, c 0.687 / 0.688, d 0.780 / 0.767.
+- **Decision:** not adopted, a tie. B4 reaches a lower training loss (0.114 vs 0.123) without a better holdout
+  score, so the extra capacity does not generalise better here.
+
+---
+
+## EXP-018 — Which formula does the leaderboard use, and is the test set different? (2026-11-30)
+- **Milestone:** 5 · `milestone-5-experiments` v21 (scriptVersionId 375909223) · W&B `M5-metric-shift-1130-0220`
+- **Why:** my all-empty file scored 0.27337 on the leaderboard, but my strict and local scores both give 0.300 for it,
+  and my final ensemble predicts a defect on 25.6% of test pairs against 15.8% of training pairs.
+- **Method:** rebuilt SUB-003 to SUB-007 on the holdout; estimated the test share of defect pairs per class from my
+  own test predictions corrected with the holdout true- and false-positive rates (no test labels); scored four
+  candidate formulas with the holdout re-weighted to that mix and compared them with the six known leaderboard scores.
+- **Result:** test share of defect pairs 26.0% (holdout 15.8%): a 18.8%, b 7.4%, c 42.9%, d 34.9% (holdout d 15.0%).
+  Best formula: empty accuracy counted over all pairs, with the test mix (mean abs error 0.0313; strict 0.0372), but
+  every formula still overestimates every submission. Re-tuning the post-processing for it: +0.0047 in-sample,
+  −0.0004 on the unseen half.
+- **Decision:** not adopted. The gap is a harder test set (about 0.03 lower), not a tuning problem.
+
+## EXP-019 — ConvNeXt-small encoder, full 30-epoch recipe (2026-11-30)
+- **Milestone:** 5 · `milestone-5-experiments` v24 · W&B `M5-convnext-30ep-1130-0223` (+ artifact `exp-convnext-30ep`)
+- **Why:** both members of my ensemble share the U-Net decoder and similar CNN encoders, so they make similar errors;
+  a different, newer encoder family should make different ones.
+- **Result:** 53.56 M parameters, 277 s per epoch, best epoch 26; tuned + gate **0.7137** vs Model 3 0.7393:
+  −0.0256 [−0.0333, −0.0178]. It finds more defect_a (0.694 vs 0.662).
+- **Decision:** worse alone; tested as an ensemble member in EXP-020.
+
+## EXP-020 — Choosing the final ensemble (2026-11-30)
+- **Milestone:** 5 · `milestone-5-experiments` ensemble-selection version · W&B `M5-ensemble-select-...`
+  (+ artifact `ensemble-final-params`)
+- **Rule set before running:** each candidate is tuned on one half of the holdout and scored on the other (and
+  swapped) with the EXP-018 formula and test mix; replace SUB-007's ensemble only for a gain of at least 0.003.
+
+| ensemble (four views) | split-half score |
+|---|---|
+| **B3 + B4 + ConvNeXt** | **0.7533** |
+| R34 + B3 + B4 + ConvNeXt | 0.7509 |
+| B3 + B4 | 0.7487 |
+| R34 + B3 + B4 | 0.7459 |
+| B3 + ConvNeXt | 0.7428 |
+| R34 + B3 (SUB-007) | 0.7377 |
+| B3 alone | 0.7370 |
+| B4 alone | 0.7348 |
+| ConvNeXt alone | 0.7093 |
+
+- **Reading:** +0.0156 over SUB-007's ensemble. ConvNeXt is the weakest model alone but adds the most to the
+  average, because its mistakes differ. Settings (τ / min area / gate): a 0.4/100/0.0 · b 0.3/200/0.1 ·
+  c 0.3/75/0.1 · d 0.3/300/0.0. Holdout strict 0.7593 (SUB-007: 0.7448).
+- **Leaderboard:** SUB-008 (official notebook V31) **0.71107**, +0.014 over 0.69708, close to the +0.016 predicted.
+
+## EXP-021 — More ensemble members: FPN decoder and ResNeXt-50 (2026-11-30)
+- **Milestone:** 5 · `milestone-5-experiments` (FPN-B3 and ResNeXt-50 training versions, then ensemble selection
+  version 34) · W&B `M5-resnext50-30ep-1130-1002`, `M5-fpn-b3-30ep-...`, `M5-ensemble-select-...`
+- **Why:** EXP-020 showed that models making different mistakes help the average; an FPN decoder with EfficientNet-B3
+  and a ResNeXt-50 U-Net are two more kinds of difference.
+- **Result:** ResNeXt-50 alone 0.7188 (−0.0204 vs Model 3 [−0.0283, −0.0127]). Adding one member to SUB-008's
+  ensemble (split-half score 0.7533): FPN-B3 0.7559 (+0.0026), ResNeXt-50 0.7529, ResNet-34 0.7509.
+- **Decision:** none passes the +0.003 rule set before the run, so SUB-008 stays final.
+
+---
+
 ## Submissions
 
 | ID | Date | Model | Post-processing | Holdout strict | Public LB |
@@ -404,4 +513,5 @@ Two validation scores appear below:
 | SUB-004 | 2026-10-26 | EXP-005 pretrained U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.708 | 0.65208 |
 | SUB-005 | 2026-11-01 | EXP-006 EfficientNet-B3 U-Net + classification head | per-class τ + min area + gate, flip TTA | 0.739 | 0.68352 |
 | SUB-006 | 2026-11-01 | EXP-007 ensemble ResNet-34 + EfficientNet-B3 | per-class τ + min area + gate, flip TTA | 0.741 | 0.69073 |
-| SUB-007 | 2026-11-09 | EXP-013 ensemble ResNet-34 + EfficientNet-B3, four views | re-tuned per-class τ + min area + gate, four-view flip TTA | 0.745 | **0.69708** |
+| SUB-007 | 2026-11-09 | EXP-013 ensemble ResNet-34 + EfficientNet-B3, four views | re-tuned per-class τ + min area + gate, four-view flip TTA | 0.745 | 0.69708 |
+| SUB-008 | 2026-11-30 | EXP-020 ensemble EfficientNet-B3 + B4 + ConvNeXt-small, four views | per-class τ + min area + gate tuned for the leaderboard formula and test mix | 0.759 | **0.71107** |
